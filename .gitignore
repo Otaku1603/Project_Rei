@@ -1,0 +1,79 @@
+# Unity 生成目录（不提交）
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+[Rr]ecordings/
+
+# Unity / IDE 本地文件
+.vs/
+.idea/
+.vscode/
+*.csproj
+*.unityproj
+*.sln
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.tmp
+sysinfo.txt
+
+# Unity Asset Store 工具
+Assets/AssetStoreTools/
+Assets/AssetStoreTools.meta
+
+# 本项目的运行截图、调试产物
+Assets/Screenshots/
+Assets/Screenshots.meta
+Logs/
+
+# 原始素材、参考图和导出包
+# 正式运行资源请放在 Assets/Sprite、Assets/AudioClip、Assets/Resources 等目录中；
+# 需要进入 Git 的素材不匹配下面这些目录，不会被误忽略。
+Assets/RawAssets/
+Assets/RawAssets.meta
+Assets/SourceAssets/
+Assets/SourceAssets.meta
+Assets/OriginalAssets/
+Assets/OriginalAssets.meta
+Assets/ReferenceAssets/
+Assets/ReferenceAssets.meta
+Assets/Reference/
+Assets/Reference.meta
+Assets/References/
+Assets/References.meta
+Assets/素材/
+Assets/素材.meta
+Assets/原始素材/
+Assets/原始素材.meta
+Assets/**/raw/
+Assets/**/source/
+Assets/**/original/
+Assets/**/reference/
+
+# 设计软件工程文件和素材压缩包
+Assets/**/*.psd
+Assets/**/*.psb
+Assets/**/*.kra
+Assets/**/*.clip
+Assets/**/*.ase
+Assets/**/*.aseprite
+Assets/**/*.blend
+Assets/**/*.max
+Assets/**/*.ma
+Assets/**/*.mb
+Assets/**/*.aep
+Assets/**/*.zip
+Assets/**/*.7z
+Assets/**/*.rar
+
+# 操作系统文件
+.DS_Store
+Thumbs.db
+desktop.ini

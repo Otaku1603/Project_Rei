@@ -61,6 +61,8 @@ namespace ThatGameJam.Core
     /// <summary>
     /// 单一组件类型的 Sparse Set 存储。
     /// sparse[entityId] 保存 denseIndex + 1，0 表示没有该组件。
+    /// ComponentPool 是存储基础设施本身；实际游戏数据类型由调用方传入的
+    /// T 负责命名，并统一使用 *Component 后缀。
     /// </summary>
     public sealed class ComponentPool<T> : IComponentPool where T : struct
     {
@@ -322,6 +324,28 @@ namespace ThatGameJam.Core
             return true;
         }
 
+        /// <summary>
+        /// 清空 World 中的所有实体和组件。
+        ///
+        /// 运行时每局游戏都会重新创建一套实体。把清理逻辑放在 World 内部，
+        /// 可以保证所有组件池都使用同一套生命周期规则，也避免业务层只清理
+        /// 了 GameObject 却遗留旧的组件数据。
+        /// </summary>
+        public void Clear()
+        {
+            // Entity 的 Id 只会在当前 World 内递增；遍历已分配的 Id 即可覆盖
+            // 仍存活的实体，DestroyEntity 会同时移除每个组件池中的数据。
+            for (int entityId = 0; entityId < _nextEntityId; entityId++)
+            {
+                if (!_alive[entityId])
+                {
+                    continue;
+                }
+
+                DestroyEntity(new Entity(entityId, _versions[entityId]));
+            }
+        }
+
         public bool IsAlive(Entity entity)
         {
             return entity.Id >= 0
@@ -483,7 +507,10 @@ namespace ThatGameJam.Core
     }
 
     /// <summary>
-    /// 按 Add 顺序依次初始化和更新 System。
+    /// ECS 系统调度容器，按 Add 顺序依次初始化和更新具体 System。
+    ///
+    /// 这个类型只负责编排，不直接处理游戏规则；真正查询组件并修改状态的
+    /// 处理类统一使用以 System 结尾的命名，例如 PlayerMovementSystem。
     /// </summary>
     public sealed class SystemGroup : ISystem
     {

@@ -13,10 +13,7 @@ namespace ThatGameJam.Rooms
     public sealed class Pathfinder
     {
         private const float CellSize = 0.5f;
-        private const float ObstaclePadding = 0.45f;
-        private const float AgentRadius = 0.4f;
         private const float RoomWallDepth = 0.32f;
-        private const float BoundaryPadding = AgentRadius + RoomWallDepth;
         private const float VisibilityStep = 0.1f;
         private const float DiagonalCost = 1.41421356f;
 
@@ -26,9 +23,16 @@ namespace ThatGameJam.Rooms
         private readonly int _height;
         private readonly bool[,] _blocked;
         private readonly List<Obstacle> _obstacles;
+        private readonly float _agentRadius;
+        private readonly float _obstaclePadding;
+        private readonly float _boundaryPadding;
 
-        public Pathfinder(Vector2 roomCenter, Vector2 size, List<Obstacle> obstacles)
+        public Pathfinder(Vector2 roomCenter, Vector2 size, List<Obstacle> obstacles,
+            float agentRadius = 0.4f)
         {
+            _agentRadius = Mathf.Max(0.05f, agentRadius);
+            _obstaclePadding = _agentRadius + 0.05f;
+            _boundaryPadding = _agentRadius + RoomWallDepth;
             _width = Mathf.Max(1, Mathf.CeilToInt(size.x / CellSize));
             _height = Mathf.Max(1, Mathf.CeilToInt(size.y / CellSize));
             _origin = roomCenter - size * 0.5f;
@@ -58,7 +62,7 @@ namespace ThatGameJam.Rooms
         {
             foreach (Obstacle obstacle in _obstacles)
             {
-                Vector2 half = obstacle.Size * 0.5f + Vector2.one * ObstaclePadding;
+                Vector2 half = obstacle.Size * 0.5f + Vector2.one * _obstaclePadding;
                 if (Mathf.Abs(worldPosition.x - obstacle.Center.x) <= half.x &&
                     Mathf.Abs(worldPosition.y - obstacle.Center.y) <= half.y)
                     return true;
@@ -77,7 +81,7 @@ namespace ThatGameJam.Rooms
                         obstacle.Center.x + half.x),
                     Mathf.Clamp(worldPosition.y, obstacle.Center.y - half.y,
                         obstacle.Center.y + half.y));
-                if (Vector2.Distance(worldPosition, closest) < AgentRadius)
+                if (Vector2.Distance(worldPosition, closest) < _agentRadius)
                     return true;
             }
             return false;
@@ -115,7 +119,8 @@ namespace ThatGameJam.Rooms
         /// </summary>
         public bool HasLineOfSight(Vector2 from, Vector2 to)
         {
-            if (IsBlocked(from) || IsBlocked(to) ||
+            if (!IsInsideNavigationBounds(from) || !IsInsideNavigationBounds(to) ||
+                IsBlocked(from) || IsBlocked(to) ||
                 IsBodyBlocked(from) || IsBodyBlocked(to))
                 return false;
 
@@ -162,7 +167,8 @@ namespace ThatGameJam.Rooms
                 !TryFindNearestWalkableCell(to, false, out Vector2Int goal))
                 return result;
 
-            bool exactGoal = IsWalkable(to) && !IsBodyBlocked(to);
+            bool exactGoal = IsInsideNavigationBounds(to) &&
+                IsWalkable(to) && !IsBodyBlocked(to);
             if (start == goal)
             {
                 if (exactGoal && Vector2.Distance(from, to) > 0.08f &&
@@ -214,7 +220,7 @@ namespace ThatGameJam.Rooms
 
         private void RasterizeObstacle(Obstacle obstacle)
         {
-            Vector2 half = obstacle.Size * 0.5f + Vector2.one * ObstaclePadding;
+            Vector2 half = obstacle.Size * 0.5f + Vector2.one * _obstaclePadding;
             int minX = Mathf.Max(0,
                 Mathf.FloorToInt((obstacle.Center.x - half.x - _origin.x) / CellSize));
             int maxX = Mathf.Min(_width - 1,
@@ -236,10 +242,10 @@ namespace ThatGameJam.Rooms
             for (int y = 0; y < _height; y++)
             {
                 Vector2 center = CellToWorld(new Vector2Int(x, y));
-                if (center.x < _origin.x + BoundaryPadding ||
-                    center.x > roomMax.x - BoundaryPadding ||
-                    center.y < _origin.y + BoundaryPadding ||
-                    center.y > roomMax.y - BoundaryPadding)
+                if (center.x < _origin.x + _boundaryPadding ||
+                    center.x > roomMax.x - _boundaryPadding ||
+                    center.y < _origin.y + _boundaryPadding ||
+                    center.y > roomMax.y - _boundaryPadding)
                     _blocked[x, y] = true;
             }
         }
@@ -252,14 +258,16 @@ namespace ThatGameJam.Rooms
 
             var raw = new List<Vector2>(cells.Count);
             foreach (Vector2Int cell in cells) raw.Add(CellToWorld(cell));
+            // 精确终点也参加路径平滑，避免先超过目标到格心、再倒退回目标。
+            if (exactGoal) raw.Add(to);
 
             Vector2 anchorPosition = from;
             int anchorIndex = 0;
-            // The enemy can be near the edge of its current grid cell (or in a
-            // conservatively blocked cell after physics contact). Keep the first
-            // valid cell center as an explicit escape waypoint instead of
-            // jumping straight to the next A* node around a corner.
-            if (Vector2.Distance(from, raw[0]) > 0.04f)
+            bool canSkipStart = IsWalkable(from)
+                ? HasLineOfSight(from, raw[1])
+                : CanMoveFromCurrent(from, raw[1]);
+            // 只有无法安全到达下一格时才绕经起始格中心，避免重规划时折返。
+            if (Vector2.Distance(from, raw[0]) > 0.04f && !canSkipStart)
             {
                 AddWaypoint(points, raw[0]);
                 anchorPosition = raw[0];
@@ -269,7 +277,7 @@ namespace ThatGameJam.Rooms
                 int furthest = anchorIndex + 1;
                 for (int candidate = raw.Count - 1; candidate > anchorIndex; candidate--)
                 {
-                    bool clear = anchorIndex == 0
+                    bool clear = anchorIndex == 0 && !IsWalkable(anchorPosition)
                         ? CanMoveFromCurrent(anchorPosition, raw[candidate])
                         : HasLineOfSight(anchorPosition, raw[candidate]);
                     if (!clear) continue;
@@ -282,9 +290,6 @@ namespace ThatGameJam.Rooms
                 anchorIndex = furthest;
             }
 
-            if (exactGoal && Vector2.Distance(anchorPosition, to) > 0.08f &&
-                HasLineOfSight(anchorPosition, to))
-                AddWaypoint(points, to);
             return points;
         }
 
@@ -369,10 +374,10 @@ namespace ThatGameJam.Rooms
         private bool IsInsideNavigationBounds(Vector2 worldPosition)
         {
             Vector2 roomMax = _origin + _roomSize;
-            return worldPosition.x >= _origin.x + BoundaryPadding &&
-                   worldPosition.x <= roomMax.x - BoundaryPadding &&
-                   worldPosition.y >= _origin.y + BoundaryPadding &&
-                   worldPosition.y <= roomMax.y - BoundaryPadding;
+            return worldPosition.x >= _origin.x + _boundaryPadding &&
+                   worldPosition.x <= roomMax.x - _boundaryPadding &&
+                   worldPosition.y >= _origin.y + _boundaryPadding &&
+                   worldPosition.y <= roomMax.y - _boundaryPadding;
         }
 
         private Vector2Int WorldToCell(Vector2 worldPosition) => new Vector2Int(

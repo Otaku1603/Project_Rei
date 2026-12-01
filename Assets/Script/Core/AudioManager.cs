@@ -57,6 +57,8 @@ namespace ThatGameJam.Core
     /// </summary>
     public sealed class AudioManager : MonoBehaviour
     {
+        public static AudioManager Instance { get; private set; }
+
         private enum BgmFadeMode
         {
             None,
@@ -75,10 +77,13 @@ namespace ThatGameJam.Core
         [SerializeField] private Transform _sfxRoot = null;
         [SerializeField, Range(0f, 1f)] private float _sfxVolume = 1f;
         [SerializeField, Min(0)] private int _sfxPrewarmCount = 8;
+        [SerializeField] private AudioClipLibrary _sfxLibrary = null;
 
-        private readonly List<AudioSource> _activeSfx = new List<AudioSource>(16);
+        private readonly List<(AudioSource Source, float Volume)> _activeSfx =
+            new List<(AudioSource Source, float Volume)>(16);
 
         private SimplePool _sfxPool;
+        private GameObject _runtimeSfxTemplate;
         private EventBus _eventBus;
         private bool _eventsSubscribed;
 
@@ -89,6 +94,9 @@ namespace ThatGameJam.Core
         private float _fadeTargetVolume;
         private float _fadeElapsed;
         private float _fadeDuration;
+
+        public AudioClip CurrentBgmClip => _bgmSource == null ? null : _bgmSource.clip;
+        public float BgmVolume => _bgmVolume;
 
         /// <summary>
         /// 将外部共享的 EventBus 注入 AudioManager。
@@ -113,15 +121,35 @@ namespace ThatGameJam.Core
 
         private void Awake()
         {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(this);
+                return;
+            }
+
+            Instance = this;
             EnsureBgmSource();
             StopBgmImmediately();
 
+            if (_sfxLibrary == null)
+            {
+                _sfxLibrary = Resources.Load<AudioClipLibrary>("Audio/SfxLibrary");
+            }
+
             Transform root = _sfxRoot != null ? _sfxRoot : transform;
             _sfxPool = new SimplePool(root);
-
-            if (_sfxSourcePrefab != null && _sfxPrewarmCount > 0)
+            if (_sfxSourcePrefab == null)
             {
-                _sfxPool.Prewarm(_sfxSourcePrefab, _sfxPrewarmCount);
+                _runtimeSfxTemplate = new GameObject("SFX Source");
+                _runtimeSfxTemplate.SetActive(false);
+                _runtimeSfxTemplate.transform.SetParent(transform, false);
+                _runtimeSfxTemplate.AddComponent<AudioSource>().playOnAwake = false;
+            }
+
+            if (_sfxPrewarmCount > 0)
+            {
+                _sfxPool.Prewarm(_sfxSourcePrefab != null ? _sfxSourcePrefab : _runtimeSfxTemplate,
+                    _sfxPrewarmCount);
             }
         }
 
@@ -140,6 +168,14 @@ namespace ThatGameJam.Core
             UnsubscribeEvents();
             StopAllSfx();
             StopBgm(0f);
+            if (_runtimeSfxTemplate != null)
+            {
+                Destroy(_runtimeSfxTemplate);
+            }
+            if (Instance == this)
+            {
+                Instance = null;
+            }
         }
 
         private void Update()
@@ -188,6 +224,77 @@ namespace ThatGameJam.Core
         }
 
         /// <summary>
+        /// 设置 BGM 音量，并立即应用到当前播放源。范围会自动限制在 0 到 1。
+        /// </summary>
+        public void SetBgmVolume(float volume)
+        {
+            _bgmVolume = Mathf.Clamp01(volume);
+            EnsureBgmSource();
+
+            if (_bgmFadeMode == BgmFadeMode.FadeIn)
+            {
+                _fadeTargetVolume = _bgmVolume;
+            }
+            else if (_bgmFadeMode == BgmFadeMode.None)
+            {
+                _bgmSource.volume = _bgmSource.isPlaying ? _bgmVolume : 0f;
+            }
+        }
+
+        /// <summary>设置音效总音量，同时更新当前播放的音效。</summary>
+        public void SetSfxVolume(float volume)
+        {
+            _sfxVolume = Mathf.Clamp01(volume);
+            foreach (var sound in _activeSfx)
+            {
+                if (sound.Source != null)
+                {
+                    sound.Source.volume = sound.Volume * _sfxVolume;
+                }
+            }
+        }
+
+        private void PlaySfx2D(AudioClip clip, float volume = 1f, float pitch = 1f)
+        {
+            PlaySfx(clip, transform.position, false, volume, pitch, 1f, 20f);
+        }
+
+        public void PlayPlayerAttack(EcsAttackMode mode)
+        {
+            PlaySfx2D(_sfxLibrary == null ? null : _sfxLibrary.GetPlayerAttack(mode));
+        }
+
+        public void PlayPlayerDamaged()
+        {
+            PlaySfx2D(_sfxLibrary == null ? null : _sfxLibrary.PlayerDamaged);
+        }
+
+        public void PlayPlayerDodge()
+        {
+            PlaySfx2D(_sfxLibrary == null ? null : _sfxLibrary.PlayerDodge);
+        }
+
+        public void PlayEnemyAttack(EcsEnemyKind kind)
+        {
+            PlaySfx2D(_sfxLibrary == null ? null : _sfxLibrary.GetEnemyAttack(kind));
+        }
+
+        public void PlayEnemyAttackWarning()
+        {
+            PlaySfx2D(_sfxLibrary == null ? null : _sfxLibrary.EnemyAttackWarning);
+        }
+
+        public void PlayEnemyDamaged()
+        {
+            PlaySfx2D(_sfxLibrary == null ? null : _sfxLibrary.EnemyDamaged);
+        }
+
+        public void PlayEnemyDeath()
+        {
+            PlaySfx2D(_sfxLibrary == null ? null : _sfxLibrary.EnemyDeath);
+        }
+
+        /// <summary>
         /// 停止当前 BGM。默认使用 Inspector 中的淡出时长。
         /// </summary>
         public void StopBgm(float fadeDuration = -1f)
@@ -218,16 +325,12 @@ namespace ThatGameJam.Core
         {
             for (int i = _activeSfx.Count - 1; i >= 0; i--)
             {
-                AudioSource source = _activeSfx[i];
+                AudioSource source = _activeSfx[i].Source;
                 if (source != null)
                 {
                     source.Stop();
                     source.clip = null;
-
-                    if (_sfxPool != null)
-                    {
-                        _sfxPool.Despawn(source.gameObject);
-                    }
+                    _sfxPool.Despawn(source.gameObject);
                 }
 
                 _activeSfx.RemoveAt(i);
@@ -236,14 +339,7 @@ namespace ThatGameJam.Core
 
         private void HandlePlaySfx2D(PlaySfx2DEvent e)
         {
-            PlaySfx(
-                e.Clip,
-                transform.position,
-                false,
-                e.Volume,
-                e.Pitch,
-                1f,
-                20f);
+            PlaySfx2D(e.Clip, e.Volume, e.Pitch);
         }
 
         private void HandlePlaySfx3D(PlaySfx3DEvent e)
@@ -267,18 +363,15 @@ namespace ThatGameJam.Core
             float minDistance,
             float maxDistance)
         {
-            if (clip == null || _sfxPool == null || _sfxSourcePrefab == null)
+            GameObject prefab = _sfxSourcePrefab != null ? _sfxSourcePrefab : _runtimeSfxTemplate;
+            if (clip == null || _sfxPool == null || prefab == null || !isActiveAndEnabled)
             {
                 return;
             }
 
-            GameObject instance = _sfxPool.Spawn(
-                _sfxSourcePrefab,
-                position,
-                Quaternion.identity,
+            GameObject instance = _sfxPool.Spawn(prefab, position, Quaternion.identity,
                 _sfxRoot != null ? _sfxRoot : transform);
             AudioSource source = instance.GetComponent<AudioSource>();
-
             if (source == null)
             {
                 _sfxPool.Despawn(instance);
@@ -286,10 +379,11 @@ namespace ThatGameJam.Core
                     "The SFX source prefab must have an AudioSource on its root GameObject.");
             }
 
+            volume = Mathf.Clamp01(volume);
             source.clip = clip;
             source.loop = false;
             source.playOnAwake = false;
-            source.volume = Mathf.Clamp01(volume) * _sfxVolume;
+            source.volume = volume * _sfxVolume;
             source.pitch = pitch;
             source.spatialBlend = is3D ? 1f : 0f;
 
@@ -300,14 +394,14 @@ namespace ThatGameJam.Core
             }
 
             source.Play();
-            _activeSfx.Add(source);
+            _activeSfx.Add((source, volume));
         }
 
         private void RecycleFinishedSfx()
         {
             for (int i = _activeSfx.Count - 1; i >= 0; i--)
             {
-                AudioSource source = _activeSfx[i];
+                AudioSource source = _activeSfx[i].Source;
                 if (source != null && source.isPlaying)
                 {
                     continue;
